@@ -1,0 +1,32 @@
+# Python cache/venv
+__pycache__/
+*.py[cod]
+*.pyo
+*.pyd
+*.egg-info/
+.venv/
+.env/
+
+# Editor/OS
+.vscode/
+.DS_Store
+Thumbs.db
+
+# Data, logs, checkpoints
+dataset_*/
+demos_*/
+checkpoints/
+logdir/
+temp/
+test_runs/
+*.npz
+*.npy
+*.pt
+*.pth
+*.ckpt
+*.jsonl
+
+# Media outputs
+*.mp4
+*.avi
+*.mov

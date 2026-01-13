@@ -1,0 +1,13 @@
+dxcam
+pymem
+keyboard
+mouse
+gymnasium
+opencv-python
+numpy
+pyaudiowpatch
+tqdm
+matplotlib
+pydirectinput
+mss
+torch

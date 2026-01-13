@@ -1,0 +1,5 @@
+numpy
+jax
+jaxlib
+dreamerv3
+embodied

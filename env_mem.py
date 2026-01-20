@@ -67,6 +67,29 @@ class GeometryDashMemoryEnv:
             }
         except: return None
 
+    def get_input_memory_address(self):
+        """
+        Get the input address (X address - 0x107).
+        """
+        if self.pm is None: return 0
+        try:
+            # Pointer chain must match get_state.
+            base_offset = 0x6A4E68
+            pointer_chain = [0x130, 0x10, 0x208, 0xD98, 0x130, 0x10, 0xA90]
+
+            x_addr = self.get_pointer_addr(self.base_address + base_offset, pointer_chain)
+            if x_addr == 0: return 0
+
+            return x_addr - 0x107
+        except: return 0
+
+    def read_input_memory(self, address):
+        try:
+            # Read 1 byte; any value > 0 is considered pressed.
+            return self.pm.read_uchar(address) > 0
+        except:
+            return False
+
     def get_audio_data(self):
         if self.audio_enabled and self.stream:
             try:

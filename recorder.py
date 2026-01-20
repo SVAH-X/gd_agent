@@ -1,7 +1,6 @@
 import time
 import os
 import numpy as np
-import keyboard
 import threading
 try: import dxcam
 except: print("pip install dxcam")
@@ -14,39 +13,41 @@ POLLING_RATE = 2000              # Input polling rate (Hz), ~0.5ms interval.
 
 class InputMonitor:
     """
-    High-frequency input monitor (1000Hz+).
-    Captures any short press within a 16ms frame.
+    High-frequency memory input monitor (1000Hz+).
+    Captures short presses via memory polling.
     """
     def __init__(self, env):
         self.env = env
         self.running = True
-        self.latch = False  # Latch flag.
+        self.latch = False
         self.lock = threading.Lock()
-        
+        self.input_addr = 0
+
         # Start monitor thread.
         self.thread = threading.Thread(target=self._monitor_loop, daemon=True)
         self.thread.start()
-        print(f"[Input] High-frequency monitor started (target: {POLLING_RATE}Hz)")
+        print("[Input] Memory monitor started (listening to 0x107 only)")
 
     def _monitor_loop(self):
         interval = 1.0 / POLLING_RATE
         while self.running:
             start_t = time.perf_counter()
             
-            # Input detection.
-            # Keyboard/macro detection.
-            key_pressed = keyboard.is_pressed('space') or keyboard.is_pressed('up')
-            
-            # Optional memory-based detection for non-keyboard macros.
             mem_pressed = False
-            # try:
-            #    # Fill in the input address here if available; otherwise keep keyboard only.
-            #    # mem_pressed = self.env.read_input_memory() 
-            #    pass
-            # except: pass
+            if self.input_addr == 0:
+                self.input_addr = self.env.get_input_memory_address()
+                if self.input_addr != 0:
+                    print(f"[Input] Locked input address: {hex(self.input_addr)}")
+
+            if self.input_addr != 0:
+                try:
+                    val = self.env.pm.read_uchar(self.input_addr)
+                    mem_pressed = (val > 0)
+                except:
+                    self.input_addr = 0
             
             # Latch any press within this frame.
-            if key_pressed or mem_pressed:
+            if mem_pressed:
                 with self.lock:
                     self.latch = True
             
@@ -60,13 +61,16 @@ class InputMonitor:
         """Return whether a press occurred this frame, then reset the latch."""
         with self.lock:
             val = self.latch
-            self.latch = False  # Reset for next frame.
-            
-            # If still held, return True to avoid gaps.
-            if keyboard.is_pressed('space') or keyboard.is_pressed('up'):
-                return True
-                
-            return val
+            self.latch = False
+
+        if self.input_addr != 0 and self.env.pm is not None:
+            try:
+                if self.env.pm.read_uchar(self.input_addr) > 0:
+                    return True
+            except:
+                self.input_addr = 0
+
+        return val
 
     def stop(self):
         self.running = False
@@ -127,51 +131,50 @@ class PrecisionRecorder:
         frame_duration = 1.0 / RECORD_FPS
         next_frame_time = time.perf_counter()
 
-        while True:
-            # Busy-wait to align frame timing.
-            while time.perf_counter() < next_frame_time:
-                pass
-            next_frame_time += frame_duration
-            
-            # Capture state and frame.
-            state = self.env.get_state()
-            img = self.cam.get_latest_frame()
-            
-            # Get whether any click occurred within this frame.
-            has_clicked = self.input_mon.get_and_reset()
-            final_action = 1 if has_clicked else 0
-
-            if state is None or img is None: continue
-
-            curr_x = state['x']
-            
-            # Detect level restart.
-            if curr_x < self.last_x - 50: 
-                if len(self.buffer_imgs) > 60: self.save_episode()
-                self.reset_buffer()
-                self.last_x = curr_x
-                next_frame_time = time.perf_counter() + frame_duration
-                print("\n[Reset] Detected restart")
-                continue
-
-            # Record only forward progress.
-            if curr_x > self.last_x:
-                self.buffer_imgs.append(img) 
-                self.buffer_states.append([curr_x, state['y'], 0])  # Placeholder value.
-                self.buffer_actions.append(final_action)  # Store precise action.
+        try:
+            while True:
+                # Busy-wait to align frame timing.
+                while time.perf_counter() < next_frame_time:
+                    pass
+                next_frame_time += frame_duration
                 
-                if len(self.buffer_imgs) % 600 == 0: 
-                    print(f"\r[Rec] Frames: {len(self.buffer_imgs)} | Action: {final_action}", end="")
+                # Capture state and frame.
+                state = self.env.get_state()
+                img = self.cam.get_latest_frame()
+                
+                # Get whether any click occurred within this frame.
+                has_clicked = self.input_mon.get_and_reset()
+                final_action = 1 if has_clicked else 0
 
-            self.last_x = curr_x
-            
-            if keyboard.is_pressed('q'):
-                print("\n>>> Stop recording")
-                if len(self.buffer_imgs) > 60: self.save_episode()
-                break
+                if state is None or img is None: continue
 
-        self.input_mon.stop()
-        self.cam.stop()
+                curr_x = state['x']
+                
+                # Detect level restart.
+                if curr_x < self.last_x - 50: 
+                    if len(self.buffer_imgs) > 60: self.save_episode()
+                    self.reset_buffer()
+                    self.last_x = curr_x
+                    next_frame_time = time.perf_counter() + frame_duration
+                    print("\n[Reset] Detected restart")
+                    continue
+
+                # Record only forward progress.
+                if curr_x > self.last_x:
+                    self.buffer_imgs.append(img) 
+                    self.buffer_states.append([curr_x, state['y'], 0])  # Placeholder value.
+                    self.buffer_actions.append(final_action)  # Store precise action.
+                    
+                    if len(self.buffer_imgs) % 600 == 0: 
+                        print(f"\r[Rec] Frames: {len(self.buffer_imgs)} | Action: {final_action}", end="")
+
+                self.last_x = curr_x
+        except KeyboardInterrupt:
+            print("\n>>> Stop recording")
+            if len(self.buffer_imgs) > 60: self.save_episode()
+        finally:
+            self.input_mon.stop()
+            self.cam.stop()
 
 if __name__ == "__main__":
     rec = PrecisionRecorder()
